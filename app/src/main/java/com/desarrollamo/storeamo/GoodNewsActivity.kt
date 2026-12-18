@@ -1,5 +1,6 @@
 package com.desarrollamo.storeamo
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -73,14 +74,20 @@ class GoodNewsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             StoreAmoTheme {
-                GoodNewsScreen(onBack = { finish() })
+                GoodNewsScreen(
+                    onBack = { finish() },
+                    onOpenApp = { appId ->
+                        setResult(RESULT_OK, Intent().putExtra(NEWS_APP_ID_EXTRA, appId))
+                        finish()
+                    },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun GoodNewsScreen(onBack: () -> Unit) {
+private fun GoodNewsScreen(onBack: () -> Unit, onOpenApp: (String) -> Unit) {
     var items by remember { mutableStateOf<List<StoreNewsItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -163,7 +170,9 @@ private fun GoodNewsScreen(onBack: () -> Unit) {
             } else if (filteredItems.isEmpty()) {
                 item { StatusNewsCard("No hay noticias con esos filtros", "Probá ampliar el período, elegir otra app o volver a Todas.") }
             } else {
-                items(filteredItems, key = { it.id }) { item -> GoodNewsCard(item) }
+                items(filteredItems, key = { it.id }) { item ->
+                    GoodNewsCard(item, onOpenApp = { onOpenApp(item.appId) })
+                }
                 item {
                     Text(
                         "Los repositorios privados sólo muestran actividad sanitizada. StoreAMO nunca publica su código ni mensajes privados de commit.",
@@ -264,8 +273,13 @@ private fun FilterRowLabel(text: String) {
 }
 
 @Composable
-private fun GoodNewsCard(item: StoreNewsItem) {
-    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = AmoSurface)) {
+private fun GoodNewsCard(item: StoreNewsItem, onOpenApp: () -> Unit) {
+    Card(
+        onClick = onOpenApp,
+        enabled = item.appId.isNotBlank(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = AmoSurface),
+    ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(item.appName, color = AmoCyan, fontWeight = FontWeight.Black, fontSize = 13.sp)
@@ -284,6 +298,9 @@ private fun GoodNewsCard(item: StoreNewsItem) {
                     Spacer(Modifier.width(8.dp))
                     Text("Actividad pública sanitizada", color = AmoGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
+            }
+            if (item.appId.isNotBlank()) {
+                Text("Ver ficha ›", color = AmoCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

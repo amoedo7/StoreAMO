@@ -174,6 +174,12 @@ private fun StoreAmoV3(resumeToken: Int) {
     var pending by remember { mutableStateOf<DownloadInstaller.Pending?>(null) }
     var downloaded by remember { mutableStateOf<DownloadInstaller.Pending?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    val openGoodNews = rememberGoodNewsNavigation(
+        apps = apps,
+        catalogLoading = loading,
+        onOpenApp = { selected = it },
+        onUnavailable = { notice = it },
+    )
     val termuxInstalled = remember(resumeToken) { installedVersionV3(context, TERMUX_PACKAGE_V3) != null }
 
     fun refreshEverything() {
@@ -284,7 +290,7 @@ private fun StoreAmoV3(resumeToken: Int) {
             when (tab) {
                 TabV3.HOME -> {
                     item { HeroV3(loading, catalogError, ::refreshEverything) }
-                    item { GoodNewsEntryV3(context) }
+                    item { GoodNewsEntryV3(openGoodNews) }
                     item { SearchV3(query) { query = it } }
                     val featured = teamApps.firstOrNull { it.id == "plataformamo" }
                         ?: availableApps.firstOrNull { it.featured }
@@ -481,7 +487,7 @@ private fun SectionV3(kicker: String, title: String) {
 }
 
 @Composable
-private fun GoodNewsEntryV3(context: Context) {
+private fun GoodNewsEntryV3(onOpen: () -> Unit) {
     Card(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -508,7 +514,7 @@ private fun GoodNewsEntryV3(context: Context) {
                 PreviewFilterChipV3("Mejoras")
             }
             Button(
-                onClick = { context.startActivity(Intent(context, GoodNewsActivity::class.java)) },
+                onClick = onOpen,
                 colors = ButtonDefaults.buttonColors(containerColor = AmoAmber, contentColor = AmoBackground),
             ) { Text("Ver Buenas Nuevas  ›", fontWeight = FontWeight.Black) }
         }
