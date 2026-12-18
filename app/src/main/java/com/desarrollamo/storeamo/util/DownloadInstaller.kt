@@ -84,8 +84,7 @@ object DownloadInstaller {
             if (!c.moveToFirst()) return null
             val downloaded = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
             val total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-            if (downloaded < 0L || total <= 0L) return null
-            return ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+            return measuredPercent(downloaded, total)
         }
     }
 
@@ -158,7 +157,7 @@ object DownloadInstaller {
                                 if (count <= 0) break
                                 output.write(buffer, 0, count)
                                 written += count
-                                val percent = total?.let { ((written * 100L) / it).toInt().coerceIn(0, 100) }
+                                val percent = total?.let { measuredPercent(written, it) }
                                 onProgress(percent)
                             }
                         }
@@ -187,15 +186,27 @@ object DownloadInstaller {
         }
     }
 
-    fun verifySha256(file: File, expected: String): Boolean {
+    fun verifySha256(file: File, expected: String, onProgress: ((Int?) -> Unit)? = null): Boolean {
         if (!file.isFile) return false
         val md = MessageDigest.getInstance("SHA-256")
+        val total = file.length()
+        var read = 0L
+        var lastPercent = measuredPercent(read, total)
+        onProgress?.invoke(lastPercent)
         file.inputStream().buffered().use { input ->
             val buf = ByteArray(1024 * 1024)
             while (true) {
                 val n = input.read(buf)
                 if (n <= 0) break
                 md.update(buf, 0, n)
+                if (onProgress != null) {
+                    read += n
+                    val percent = measuredPercent(read, total)
+                    if (lastPercent != percent) {
+                        lastPercent = percent
+                        onProgress(percent)
+                    }
+                }
             }
         }
         val actual = md.digest().joinToString("") { "%02x".format(it) }
