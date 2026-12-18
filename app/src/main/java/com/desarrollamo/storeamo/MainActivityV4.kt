@@ -163,6 +163,12 @@ private fun StoreAmoV4(resumeToken: Int) {
     var verifiedOnly by remember { mutableStateOf(settings.getBoolean("verified_only", false)) }
     var showDevelopment by remember { mutableStateOf(settings.getBoolean("show_development", true)) }
     var notice by remember { mutableStateOf<String?>(null) }
+    val openGoodNews = rememberGoodNewsNavigation(
+        apps = apps,
+        catalogLoading = loading,
+        onOpenApp = { selected = it },
+        onUnavailable = { notice = it },
+    )
     val termuxInstalled = remember(resumeToken) { installedVersionV4(context, TERMUX_PACKAGE_V4) != null }
 
     fun refreshAll() {
@@ -267,7 +273,7 @@ private fun StoreAmoV4(resumeToken: Int) {
             when (tab) {
                 TabV4.HOME -> {
                     item { HeroV4(loading, catalogError, ::refreshAll) }
-                    item { GoodNewsV4(context) }
+                    item { GoodNewsV4(openGoodNews) }
                     item { SearchV4(query) { query = it } }
 
                     if (bestRated.isNotEmpty()) {
@@ -408,7 +414,7 @@ private fun HeroV4(loading: Boolean, error: String?, refresh: () -> Unit) {
 }
 
 @Composable
-private fun GoodNewsV4(context: Context) {
+private fun GoodNewsV4(onOpen: () -> Unit) {
     Surface(shape = RoundedCornerShape(22.dp), color = AmoSurface) {
         Row(Modifier.fillMaxWidth().padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -416,7 +422,7 @@ private fun GoodNewsV4(context: Context) {
                 Text("Qué estamos mejorando", fontSize = 19.sp, fontWeight = FontWeight.Black)
                 Text("Versiones, cambios y proyectos en movimiento.", color = AmoMuted, fontSize = 10.sp)
             }
-            Button(onClick = { context.startActivity(Intent(context, GoodNewsActivity::class.java)) }, colors = ButtonDefaults.buttonColors(containerColor = AmoAmber, contentColor = AmoBackground)) { Text("Ver", fontWeight = FontWeight.Black) }
+            Button(onClick = onOpen, colors = ButtonDefaults.buttonColors(containerColor = AmoAmber, contentColor = AmoBackground)) { Text("Ver", fontWeight = FontWeight.Black) }
         }
     }
 }
