@@ -17,7 +17,10 @@ missing = [item for item in required_installer if item not in installer]
 assert not missing, f"Missing verification/install markers: {missing}"
 
 required_flow = [
-    "Descargando dentro de StoreAMO · $percent%",
+    'showStage("1/4 · Descarga", percent)',
+    'showStage("3/4 · Instalador de Android", null, animateUnknown = false)',
+    'showStage("4/4 · Instalación confirmada", 100)',
+    "REGISTRO DE INSTALACIÓN",
     "APK verificado",
     "DownloadInstaller.openInstallPermission(this)",
     "DownloadInstaller.openSystemInstaller(this, apkFile)",

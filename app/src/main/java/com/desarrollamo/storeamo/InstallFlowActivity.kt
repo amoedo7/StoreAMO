@@ -15,9 +15,12 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import com.desarrollamo.storeamo.model.StoreArtifact
 import com.desarrollamo.storeamo.util.DownloadInstaller
+import com.desarrollamo.storeamo.util.InstallLog
+import com.desarrollamo.storeamo.util.InstallLogTone
 import java.io.File
 
 /**
@@ -41,6 +44,10 @@ class InstallFlowActivity : Activity() {
     private var applicationId: String? = null
 
     private lateinit var progress: ProgressBar
+    private lateinit var stage: TextView
+    private lateinit var journal: LinearLayout
+    private val installLog = InstallLog()
+    private var pausedByAndroid = false
     private lateinit var status: TextView
     private lateinit var detail: TextView
     private lateinit var action: Button
@@ -59,28 +66,30 @@ class InstallFlowActivity : Activity() {
         override fun run() {
             if (!polling || isFinishing || persistentErrorVisible) return
             val percent = DownloadInstaller.progressPercent(this@InstallFlowActivity, downloadId)
-            if (percent != null) {
-                progress.isIndeterminate = false
-                progress.progress = percent
-                detail.text = "Descargando dentro de StoreAMO · $percent%"
-            } else {
-                progress.isIndeterminate = true
-                detail.text = "StoreAMO está obteniendo el APK…"
-            }
-
             when (DownloadInstaller.status(this@InstallFlowActivity, downloadId)) {
                 DownloadManager.STATUS_SUCCESSFUL -> {
                     polling = false
-                    progress.isIndeterminate = false
-                    progress.progress = 100
-                    detail.text = "Descarga completa · verificando SHA-256"
+                    record(InstallLogTone.OK, "APK descargado")
                     verifyAndContinue()
                 }
                 DownloadManager.STATUS_FAILED -> {
                     polling = false
                     startDirectFallback(DownloadInstaller.downloadFailureReason(this@InstallFlowActivity, downloadId))
                 }
-                else -> handler.postDelayed(this, 350)
+                DownloadManager.STATUS_PAUSED -> {
+                    if (!pausedByAndroid) record(InstallLogTone.WAIT, "Android pausó la descarga")
+                    pausedByAndroid = true
+                    showStage("1/4 · Descarga pausada", percent, animateUnknown = false)
+                    detail.text = "Android mantiene la descarga en pausa. StoreAMO espera que se reanude."
+                    handler.postDelayed(this, 700)
+                }
+                else -> {
+                    if (pausedByAndroid) record(InstallLogTone.INFO, "Android reanudó la descarga")
+                    pausedByAndroid = false
+                    showStage("1/4 · Descarga", percent)
+                    detail.text = if (percent == null) "Esperando datos del APK o su tamaño total." else "Recibiendo el APK dentro de StoreAMO."
+                    handler.postDelayed(this, 350)
+                }
             }
         }
     }
@@ -151,9 +160,10 @@ class InstallFlowActivity : Activity() {
         }
 
         if (installerOpened) {
-            progress.visibility = View.GONE
-            status.text = "Completá la instalación en Android"
-            detail.text = "El APK ya fue descargado y verificado por StoreAMO. Android requiere tu confirmación final para instalarlo."
+            showStage("3/4 · Instalador de Android", null, animateUnknown = false)
+            status.text = "Instalación sin confirmar"
+            detail.text = "StoreAMO todavía no detectó la versión instalada. Si cerraste el diálogo de Android, podés reintentarlo."
+            record(InstallLogTone.WAIT, "Android no confirmó la versión instalada")
             action.apply {
                 text = "Reintentar instalación"
                 visibility = View.VISIBLE
@@ -179,8 +189,9 @@ class InstallFlowActivity : Activity() {
         detail.text = "La descarga y la verificación ocurren dentro de StoreAMO. No hace falta abrir GitHub."
         action.visibility = View.GONE
         close.visibility = View.GONE
-        progress.visibility = View.VISIBLE
-        progress.isIndeterminate = true
+        pausedByAndroid = false
+        showStage("1/4 · Descarga", null)
+        record(InstallLogTone.INFO, "Solicitando APK a Android")
         polling = true
         handler.post(pollDownload)
     }
@@ -190,8 +201,8 @@ class InstallFlowActivity : Activity() {
         fallbackDownloading = true
         status.text = "Descarga segura alternativa"
         detail.text = "$originalReason. Probando HTTPS directo dentro de StoreAMO."
-        progress.visibility = View.VISIBLE
-        progress.isIndeterminate = true
+        showStage("1/4 · Descarga HTTPS", null)
+        record(InstallLogTone.WAIT, "Descarga alternativa por HTTPS")
         action.visibility = View.GONE
         close.visibility = View.GONE
 
@@ -214,20 +225,18 @@ class InstallFlowActivity : Activity() {
                 DownloadInstaller.directDownload(artifact, apkFile) { percent ->
                     runOnUiThread {
                         if (isFinishing || persistentErrorVisible) return@runOnUiThread
-                        if (percent == null) {
-                            progress.isIndeterminate = true
-                            detail.text = "Descarga HTTPS directa en curso…"
-                        } else {
-                            progress.isIndeterminate = false
-                            progress.progress = percent
-                            detail.text = "Descarga HTTPS · $percent%"
-                        }
+                        showStage("1/4 · Descarga HTTPS", percent)
+                        detail.text = "Recibiendo el APK por HTTPS dentro de StoreAMO."
                     }
                 }
             }
             runOnUiThread {
                 fallbackDownloading = false
-                result.onSuccess { verifyAndContinue() }
+                if (isFinishing || isDestroyed || persistentErrorVisible) return@runOnUiThread
+                result.onSuccess {
+                    record(InstallLogTone.OK, "APK descargado por HTTPS")
+                    verifyAndContinue()
+                }
                     .onFailure { error ->
                         showStaticError("No pude descargar el APK dentro de StoreAMO: ${error.message.orEmpty()}")
                     }
@@ -240,13 +249,22 @@ class InstallFlowActivity : Activity() {
         verifying = true
         status.text = "Verificando integridad"
         detail.text = "Comparando SHA-256 con el catálogo oficial."
-        progress.visibility = View.VISIBLE
-        progress.isIndeterminate = true
+        showStage("2/4 · Lectura para SHA-256", null)
+        record(InstallLogTone.INFO, "Comprobando integridad del APK")
 
         Thread {
-            val valid = runCatching { DownloadInstaller.verifySha256(apkFile, expectedSha256) }.getOrDefault(false)
+            val valid = runCatching {
+                DownloadInstaller.verifySha256(apkFile, expectedSha256) { percent ->
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed && verifying && !persistentErrorVisible) {
+                            showStage("2/4 · Lectura para SHA-256", percent)
+                        }
+                    }
+                }
+            }.getOrDefault(false)
             runOnUiThread {
                 verifying = false
+                if (isFinishing || isDestroyed || persistentErrorVisible) return@runOnUiThread
                 if (!valid) {
                     runCatching { apkFile.delete() }
                     showStaticError("StoreAMO bloqueó la descarga: el SHA-256 no coincide con el catálogo.")
@@ -254,8 +272,8 @@ class InstallFlowActivity : Activity() {
                 }
 
                 artifactVerified = true
-                progress.isIndeterminate = false
-                progress.progress = 100
+                showStage("2/4 · Integridad verificada", 100)
+                record(InstallLogTone.OK, "SHA-256 coincide con el catálogo")
                 status.text = "APK verificado"
                 detail.text = "SHA-256 correcto. Abriendo el instalador de Android sin salir a GitHub."
                 continueToInstaller()
@@ -274,7 +292,8 @@ class InstallFlowActivity : Activity() {
 
     private fun showInstallPermissionRequired(autoOpen: Boolean) {
         awaitingInstallPermission = true
-        progress.visibility = View.GONE
+        showStage("3/4 · Permiso de Android", null, animateUnknown = false)
+        record(InstallLogTone.WAIT, "Esperando permiso de Android")
         status.text = "Autorizar instalaciones"
         detail.text = "Android necesita que autorices a StoreAMO como fuente de instalación. Es un permiso del sistema que se concede una sola vez y no elimina la confirmación final de cada APK."
         action.apply {
@@ -300,17 +319,16 @@ class InstallFlowActivity : Activity() {
         persistentErrorVisible = false
         awaitingInstallPermission = false
         permissionScreenOpened = false
-        progress.visibility = View.VISIBLE
-        progress.isIndeterminate = false
-        progress.progress = 100
-        status.text = "Listo para instalar"
-        detail.text = "StoreAMO ya verificó el APK. Android mostrará ahora su confirmación de instalación."
+        showStage("3/4 · Instalador de Android", null, animateUnknown = false)
+        status.text = "Instalación en Android"
+        detail.text = "Android te pedirá confirmación. Su instalador no informa un porcentaje a StoreAMO."
         action.visibility = View.GONE
         close.visibility = View.GONE
 
         runCatching {
             DownloadInstaller.openSystemInstaller(this, apkFile)
             installerOpened = true
+            record(InstallLogTone.WAIT, "APK entregado al instalador de Android")
         }.onFailure { error ->
             installerOpened = false
             showStaticError("No pude abrir el instalador de Android: ${error.message.orEmpty()}")
@@ -330,9 +348,9 @@ class InstallFlowActivity : Activity() {
         persistentErrorVisible = false
         awaitingInstallPermission = false
         installerOpened = false
-        progress.visibility = View.VISIBLE
-        progress.isIndeterminate = false
-        progress.progress = 100
+        polling = false
+        showStage("4/4 · Instalación confirmada", 100)
+        record(InstallLogTone.OK, "Android confirmó la versión $targetVersion")
         status.text = "$appName está al día"
         detail.text = "Versión $targetVersion instalada correctamente."
         action.visibility = View.GONE
@@ -348,7 +366,8 @@ class InstallFlowActivity : Activity() {
         persistentErrorVisible = true
         handler.removeCallbacksAndMessages(null)
 
-        progress.visibility = View.GONE
+        showStage("Instalación interrumpida", null, animateUnknown = false)
+        record(InstallLogTone.ERROR, "No se completó la instalación")
         status.text = "No pude completar la instalación"
         detail.text = message.ifBlank { "Android no informó un detalle adicional." }
         action.apply {
@@ -364,6 +383,33 @@ class InstallFlowActivity : Activity() {
             }
         }
         close.visibility = View.VISIBLE
+    }
+
+    private fun showStage(label: String, percent: Int?, animateUnknown: Boolean = true) {
+        stage.text = if (percent == null) label else "$label · $percent%"
+        progress.visibility = if (percent != null || animateUnknown) View.VISIBLE else View.GONE
+        progress.isIndeterminate = percent == null && animateUnknown
+        if (percent != null) progress.progress = percent
+    }
+
+    private fun record(tone: InstallLogTone, message: String) {
+        val lines = installLog.add(tone, message)
+        journal.removeViews(1, journal.childCount - 1)
+        lines.forEach { line ->
+            val (prefix, color) = when (line.tone) {
+                InstallLogTone.INFO -> "INFO" to COLOR_CYAN
+                InstallLogTone.OK -> "OK" to COLOR_GREEN
+                InstallLogTone.WAIT -> "ESPERA" to COLOR_AMBER
+                InstallLogTone.ERROR -> "ERROR" to COLOR_RED
+            }
+            journal.addView(TextView(this).apply {
+                text = "[$prefix] ${line.message}"
+                typeface = Typeface.MONOSPACE
+                textSize = 12f
+                setTextColor(color)
+                setPadding(0, dp(4), 0, dp(4))
+            }, matchWrap())
+        }
     }
 
     private fun buildUi() {
@@ -405,6 +451,24 @@ class InstallFlowActivity : Activity() {
             progressTintList = ColorStateList.valueOf(COLOR_CYAN)
             progressBackgroundTintList = ColorStateList.valueOf(COLOR_SURFACE)
         }
+        stage = TextView(this).apply {
+            setTextColor(COLOR_CYAN)
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(7))
+        }
+        journal = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(COLOR_TERMINAL)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            addView(TextView(this@InstallFlowActivity).apply {
+                text = "REGISTRO DE INSTALACIÓN"
+                textSize = 12f
+                typeface = Typeface.MONOSPACE
+                setTextColor(COLOR_GREEN)
+                setPadding(0, 0, 0, dp(5))
+            }, matchWrap())
+        }
         action = Button(this).apply {
             visibility = View.GONE
             backgroundTintList = ColorStateList.valueOf(COLOR_CYAN)
@@ -422,12 +486,19 @@ class InstallFlowActivity : Activity() {
         root.addView(title, matchWrap())
         root.addView(status, matchWrap())
         root.addView(detail, matchWrap())
+        root.addView(stage, matchWrap())
         root.addView(progress, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(8)))
-        root.addView(space(dp(22)))
+        root.addView(space(dp(14)))
+        root.addView(journal, matchWrap())
+        root.addView(space(dp(16)))
         root.addView(action, matchWrap())
         root.addView(space(dp(8)))
         root.addView(close, matchWrap())
-        setContentView(root)
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(COLOR_BACKGROUND)
+            addView(root)
+        })
     }
 
     private fun matchWrap() = LinearLayout.LayoutParams(
@@ -459,6 +530,10 @@ class InstallFlowActivity : Activity() {
         private val COLOR_SURFACE = Color.rgb(18, 45, 67)
         private val COLOR_CYAN = Color.rgb(103, 210, 255)
         private val COLOR_MUTED = Color.rgb(159, 180, 199)
+        private val COLOR_TERMINAL = Color.rgb(7, 25, 22)
+        private val COLOR_GREEN = Color.rgb(126, 232, 169)
+        private val COLOR_AMBER = Color.rgb(255, 197, 106)
+        private val COLOR_RED = Color.rgb(255, 142, 150)
 
         fun launch(context: Context, appName: String, pending: DownloadInstaller.Pending) {
             val intent = Intent(context, InstallFlowActivity::class.java).apply {
